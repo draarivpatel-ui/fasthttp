@@ -2853,6 +2853,54 @@ func TestRequestWriteRequestURINoHost(t *testing.T) {
 	}
 }
 
+func TestRequestWriteAfterInvalidHost(t *testing.T) {
+	t.Parallel()
+
+	const target = "/public/page?id=1"
+	var req Request
+	req.Header.SetHost("shop.example:x")
+	req.SetRequestURI(target)
+	req.URI()
+
+	var buf bytes.Buffer
+	bw := bufio.NewWriter(&buf)
+	if err := req.Write(bw); err == nil {
+		t.Error("expected invalid host error")
+	}
+	if bw.Buffered() != 0 || buf.Len() != 0 {
+		t.Error("wrote part of an invalid request")
+	}
+	if got := string(req.RequestURI()); got != target {
+		t.Fatalf("request target changed to %q", got)
+	}
+
+	// A valid host doesn't bring back the rest of the uri.
+	req.URI().SetHost("shop.example")
+	if err := req.Write(bw); err == nil {
+		t.Error("expected invalid host error after SetHost")
+	}
+
+	// A uri that the caller parses again replaces the invalid one.
+	if err := req.URI().Parse(nil, []byte("http://shop.example:x"+target)); err == nil {
+		t.Error("expected invalid host error from Parse")
+	}
+	if err := req.Write(bw); err == nil {
+		t.Error("expected invalid host error after a failed Parse")
+	}
+	if err := req.URI().Parse(nil, []byte("http://shop.example"+target)); err != nil {
+		t.Fatal(err)
+	}
+	if err := req.Write(bw); err != nil {
+		t.Fatal(err)
+	}
+	if err := bw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if want := "GET " + target + " HTTP/1.1\r\nHost: shop.example\r\n\r\n"; buf.String() != want {
+		t.Fatalf("wrote %q, want %q", buf.String(), want)
+	}
+}
+
 func TestRequestWriteEmptyPathWithQuery(t *testing.T) {
 	t.Parallel()
 

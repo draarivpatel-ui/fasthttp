@@ -58,6 +58,10 @@ type URI struct {
 	password        []byte
 	parsedQueryArgs bool
 
+	// parseFailed is set while the uri is unusable because parsing it failed.
+	// A Request tells from it whether the uri has been replaced since.
+	parseFailed bool
+
 	// Preserve an explicit empty query through parsing and updates. An empty
 	// fragment in a redirect prevents inheritance of the original fragment.
 	forceQuery bool
@@ -95,6 +99,7 @@ func (u *URI) CopyTo(dst *URI) {
 
 	u.queryArgs.CopyTo(&dst.queryArgs)
 	dst.parsedQueryArgs = u.parsedQueryArgs
+	dst.parseFailed = u.parseFailed
 	dst.forceQuery = u.forceQuery
 	dst.forceHash = u.forceHash
 	dst.DisablePathNormalizing = u.DisablePathNormalizing
@@ -261,6 +266,7 @@ func (u *URI) Reset() {
 	u.host = u.host[:0]
 	u.queryArgs.Reset()
 	u.parsedQueryArgs = false
+	u.parseFailed = false
 	u.forceQuery = false
 	u.forceHash = false
 	u.DisablePathNormalizing = false
@@ -307,7 +313,9 @@ var ErrorInvalidURI = errors.New("fasthttp: invalid uri")
 // If host is non-empty, a uri starting with "/" is an origin-form request
 // target and uses the supplied host.
 func (u *URI) Parse(host, uri []byte) error {
-	return u.parse(host, uri, false)
+	err := u.parse(host, uri, false)
+	u.parseFailed = err != nil
+	return err
 }
 
 func (u *URI) parse(host, uri []byte, isTLS bool) error {

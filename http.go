@@ -237,7 +237,7 @@ func (req *Request) SetRequestURIBytes(requestURI []byte) {
 // return an empty value. Use req.URI().RequestURI() when the parsed URI and its
 // host must remain available.
 func (req *Request) RequestURI() []byte {
-	if req.parsedURI {
+	if req.parsedURI && req.parseURI() == nil {
 		requestURI := req.requestURIFromURI()
 		req.SetRequestURIBytes(requestURI)
 	}
@@ -1250,11 +1250,16 @@ func (req *Request) SetURI(newURI *URI) {
 
 func (req *Request) parseURI() error {
 	if req.parsedURI {
+		if req.uriParseErr != nil && !req.uri.parseFailed {
+			// The caller replaced the uri through URI() after the parse failed.
+			req.uriParseErr = nil
+		}
 		return req.uriParseErr
 	}
 
 	req.parsedURI = true
 	req.uriParseErr = req.uri.parse(req.Header.Host(), req.Header.RequestURI(), req.isTLS)
+	req.uri.parseFailed = req.uriParseErr != nil
 	return req.uriParseErr
 }
 
@@ -2235,8 +2240,10 @@ func (req *Request) onlyMultipartForm() bool {
 // See also WriteTo.
 func (req *Request) Write(w *bufio.Writer) error {
 	if len(req.Header.Host()) == 0 || req.parsedURI {
-		uri := req.URI()
-		host := uri.Host()
+		if err := req.parseURI(); err != nil {
+			return err
+		}
+		host := req.uri.Host()
 		if len(req.Header.Host()) == 0 {
 			if len(host) == 0 {
 				return errRequestHostRequired
@@ -2249,20 +2256,20 @@ func (req *Request) Write(w *bufio.Writer) error {
 
 		// Like net/http, only fill in Authorization from the userinfo
 		// if it hasn't been set already.
-		if len(uri.username) > 0 && len(req.Header.peek(strAuthorization)) == 0 {
+		if len(req.uri.username) > 0 && len(req.Header.peek(strAuthorization)) == 0 {
 			// RequestHeader.SetBytesKV only uses RequestHeader.bufKV.key
 			// So we are free to use RequestHeader.bufKV.value as a scratch pad for
 			// the base64 encoding.
-			nl := len(uri.username) + len(uri.password) + 1
+			nl := len(req.uri.username) + len(req.uri.password) + 1
 			nb := nl + len(strBasicSpace)
 			tl := nb + base64.StdEncoding.EncodedLen(nl)
 			if tl > cap(req.Header.bufV) {
 				req.Header.bufV = make([]byte, 0, tl)
 			}
 			buf := req.Header.bufV[:0]
-			buf = append(buf, uri.username...)
+			buf = append(buf, req.uri.username...)
 			buf = append(buf, strColon...)
-			buf = append(buf, uri.password...)
+			buf = append(buf, req.uri.password...)
 			buf = append(buf, strBasicSpace...)
 			base64.StdEncoding.Encode(buf[nb:tl], buf[:nl])
 			req.Header.SetBytesKV(strAuthorization, buf[nl:tl])
